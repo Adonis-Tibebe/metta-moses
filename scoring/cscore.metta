@@ -33,6 +33,36 @@
 ;; (: getCscore (-> (CTable $a) (Tree $a) Number $space Cscore))
 (= (getCscore (mkCTable $map $labels $totalWeight) $tree $complexityRatio $scoreSpace)
    (getCscore $tree $complexityRatio (scoreTree (mkCTable $map $labels $totalWeight) $tree $scoreSpace)))
+
+;; A candidate uses the current boost weights. The saved bscore stays raw.
+(= (getCscore (mkAdaBoostScorer $table (mkEnsemble $members $weights $tolerance))
+              $tree $complexityRatio $scoreSpace)
+   (let $bscore (scoreTree $table $tree $scoreSpace)
+     (if-error $bscore (worstCscore)
+       (penalizedCscore (sumBScore $bscore $weights) (treeComplexity $tree) $complexityRatio))))
+
+;; Keep the existing penalties and recompute the penalized score from the new raw score.
+;; Matches composite_score::set_score in classic.
+(= (setRawScore (mkCscore $raw $complexity $complexityPenalty $diversityPenalty $penalizedScore) $score)
+   (updatePenalizedScore
+     (mkCscore $score $complexity $complexityPenalty $diversityPenalty $penalizedScore)
+     False))
+
+;; Use the unweighted score of the full vote. Classic rounds the weighted mean
+;; of member complexities to the nearest integer using the trees' vote weights.
+;; See scoring_base.cc, bscore_base::get_complexity.
+(= (getEnsembleCscore () $bscore $complexityRatio)
+   (penalizedCscore (sumBScore $bscore) 0 $complexityRatio))
+(= (getEnsembleCscore (cons $first $rest) $bscore $complexityRatio)
+   (let* (
+          (($weightedComplexity $weightSum)
+           (foldl-atom (cons $first $rest) (0.0 0.0) ($total $weightTotal)
+                       (mkEnsembleMember (mkExemplar $tree $id $cscore $score) $weight)
+             ((+ $total (* $weight (treeComplexity $tree)))
+              (+ $weightTotal $weight))))
+          ($complexity (floor-math (+ (/ $weightedComplexity $weightSum) 0.5)))
+         )
+     (penalizedCscore (sumBScore $bscore) $complexity $complexityRatio)))
 ;; getComplexityCoef -- calculates the complexity coefficient of a tree   
 ;; takes complexity ratio as input and returns complexity coefficient
 ;; complexity ratio, unless set by the user, has 3.5 for a default value

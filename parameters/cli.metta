@@ -41,12 +41,13 @@
                      (case (parse-flag $chars)
                        (
                          ((flag $name $val)
-                          (if (== $name ignoreOps)
-                              (set-param $name (if (isExpression $val) 
-                                                    $val 
-                                                    (quote ($val))))
-                                                    
-                              (set-param $name $val)))
+                          (case $name
+                            ((boost (set-param boost (or (== $val True) (== $val 1))))
+                             (boost-promote (set-param boostPromote $val))
+                             ($other
+                              (if (== $name ignoreOps)
+                                  (set-param $name (if (isExpression $val) $val (quote ($val))))
+                                  (set-param $name $val))))))
                          ($_                ignored))))))))
 
 ;; -------- Help output --------

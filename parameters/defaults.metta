@@ -191,3 +191,8 @@
 !(add-atom &params (diversityExponent -1.0))
 !(add-atom &params (diversityNormalize True))
 !(add-atom &params (diversityCache False))
+
+;; Classic: moses/main/problem-params.cc, boost and boost-promote.
+;; boostPromote counts promotions across a full expansion of demes.
+!(add-atom &params (boost False))
+!(add-atom &params (boostPromote 1))

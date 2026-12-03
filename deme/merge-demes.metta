@@ -153,6 +153,8 @@
                      ((mkITable $rows $labels) (scoreTree $scoringContext $tree &bscoreCache))
                      ;; Compressed table (CTable) scoring arm with sample weights
                      ((mkCTable $map $labels $totalWeight) (scoreTree $scoringContext $tree &bscoreCache))
+                     ;; Save raw pattern losses so archive scores can be updated after promotion.
+                     ((mkAdaBoostScorer $table $ensemble) (scoreTree $scoringContext $tree &bscoreCache))
                      ;; Action arm: tagged (mkActionCtx ...) context, disjoint from
                      ;; the boolean (mkITable ...) arm above.
                      ((mkActionCtx $nTrials $complexityRatio $targetScore) (scoreActionTree $tree $nTrials &actionScoreCache)))))
@@ -260,6 +262,8 @@
       (mergeCandidates $xs $updatedMetaPop)))
 
 ;; Merges a deme's candidates into a metapopulation, processing through sorting, deduplication, trimming, tree conversion, filtering, dominance removal, merging, and resizing.
+;; The ordinary path finalizes each deme before recursing. The boost path
+;; reuses the candidate preparation and archive finalization steps below.
 ;; The hyperparameters come from &params.
 ;; Params:
 ;;   $demes: List of demes to process.
@@ -272,6 +276,30 @@
         (let*
         (
             (($demeSpace $restDemes) (decons-atom $demes))
+            ($potCandidates (prepareDemeCandidates $demeSpace $scoringContext))
+            ($candidates (getNewCandidates $potCandidates $metapop)) ;;which aren't found in the meta pop
+            ;; Retain dominated stepping stones by default for every problem,
+            ;; matching the shared C++ metapopulation policy.
+            ($retainedCandidates (candidatesAfterDominance $candidates))
+            ($_ (if (param diagnostics)
+                   (println! (Going to merge
+                               (List.length $retainedCandidates) Instances))
+                   ()))
+            ($updatedMetaPop (mergeCandidates $retainedCandidates $metapop))  ;;merge candidates into metapop
+            ($resizedMetapop (finalizeMergedMetapop $updatedMetaPop))
+        )
+            (if (== $restDemes ()) $resizedMetapop
+                (mergeDemes $restDemes $scoringContext $resizedMetapop)
+            )
+        )
+    )
+)
+
+;; Prepare one optimized deme for either merge path. Sort and trim its instances,
+;; then materialize the survivors as exemplars. Store the trimmed instances for diagnostics.
+(= (prepareDemeCandidates $demeSpace $scoringContext)
+        (let*
+        (
             ($rep (getDemeRep $demeSpace))
             ($sInstList (getDemeInstSet $demeSpace))
             ($demeId (getDemeId $demeSpace))
@@ -298,15 +326,44 @@
                    (println! (Before getNewCandidates:
                                (List.length $potCandidates)))
                    ()))
-            ($candidates (getNewCandidates $potCandidates $metapop)) ;;which aren't found in the meta pop
-            ;; Retain dominated stepping stones by default for every problem,
-            ;; matching the shared C++ metapopulation policy.
-            ($retainedCandidates (candidatesAfterDominance $candidates))
-            ($_ (if (param diagnostics)
-                   (println! (Going to merge
-                               (List.length $retainedCandidates) Instances))
-                   ()))
-            ($updatedMetaPop (mergeCandidates $retainedCandidates $metapop))  ;;merge candidates into metapop
+        )
+          $potCandidates))
+
+;; Classic collects candidates from all demes in one expansion, then merges,
+;; promotes, and rescores before it applies diversity and resizes the archive.
+;; See moses/moses/metapopulation/merging.cc, metapopulation::merge_demes.
+;; The caller supplies its tree lookup because expand-deme loads after this module.
+;; Return: (updated scorer, updated archive).
+(= (mergeBoostedDemes $demes (mkAdaBoostScorer $table $ensemble) $metaPop $containsTree)
+   (let* (
+          ($scorer (mkAdaBoostScorer $table $ensemble))
+          ($batch (List.flatten (map-atom $demes $deme (prepareDemeCandidates $deme $scorer))))
+          ;; A changed score or deme ID still represents the same program.
+          ($newCandidates
+           (foldl-atom $batch () $acc $candidate
+             (let $tree (getExemplarTree $candidate)
+               (if (or ($containsTree $metaPop $tree) ($containsTree $acc $tree))
+                   $acc
+                   (cons $candidate $acc)))))
+          ($retained (candidatesAfterDominance (reverse $newCandidates)))
+         )
+     (if (== $retained ())
+         ($scorer $metaPop)
+         (let* (
+                ($merged (mergeCandidates $retained $metaPop))
+                ($updatedEnsemble (addAdaBoost $ensemble $retained (param boostPromote)))
+               )
+           (if-error $updatedEnsemble $updatedEnsemble
+             (let (mkEnsemble $members $weights $tolerance) $updatedEnsemble
+               ((mkAdaBoostScorer $table $updatedEnsemble)
+                ;; Restore score order before diversity and resizing use the archive.
+                (finalizeMergedMetapop
+                  (mergeCandidates (rescoreMetapop $merged $weights) ())))))))))
+
+;; Apply the existing diversity, diagnostics, and resize steps to a merged archive.
+(= (finalizeMergedMetapop $updatedMetaPop)
+        (let*
+        (
             ($diversifiedMetaPop (setDiversity $updatedMetaPop))  ;;apply uniformity penalty diversification
             ($_ (if (and (> (param diversityPressure) 0.0) (param diagnostics)) 
                    (let* (($_1 (println! ("=== [Diversity Enabled] Pressure:" (param diversityPressure) "Candidates:" (OS.length $diversifiedMetaPop) "==="))) 
@@ -326,9 +383,4 @@
                                (OS.length $resizedMetapop)))
                    ()))
         )
-            (if (== $restDemes ()) $resizedMetapop
-                (mergeDemes $restDemes $scoringContext $resizedMetapop)
-            )
-        )
-    )
-)
+          $resizedMetapop))

@@ -255,6 +255,11 @@
                           ((mkCTable $map $labels $totalWeight) $complexityRatio))
    (getCscore (mkCTable $map $labels $totalWeight) $tree
               $complexityRatio &bscoreCache))
+;; Incremental scoring uses the same training weights as batch scoring.
+(= (scoreMaterializedTree $tree
+                          ((mkAdaBoostScorer $table $ensemble) $complexityRatio))
+   (getCscore (mkAdaBoostScorer $table $ensemble) $tree
+              $complexityRatio &bscoreCache))
 ;; The action arm receives a tagged packed payload from the optimizer. A
 ;; numeric-headed tuple is interpreted as a partial application by PeTTa.
 (= (scoreMaterializedTree $tree (mkActionScoreContext $complexityRatio $nTrials))
@@ -643,6 +648,7 @@
              ((mkITable $rows $labels) ($iTable $rowOCoeff))
              ;; Compressed table (CTable) with sample weights
              ((mkCTable $map $labels $totalWeight) ($iTable $rowOCoeff))
+             ((mkAdaBoostScorer $table $ensemble) ($iTable $rowOCoeff))
              ($other (mkActionScoreContext $iTable $rowOCoeff)))))
         ($scoreBatch
           (if $isFeatureSelection

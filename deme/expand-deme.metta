@@ -38,6 +38,9 @@
 (= (mergeContextFor $context)
    (case $context
      (((mkActionCtx $nTrials $cpxRatio $targetScore) (mkActionCtx $nTrials $cpxRatio $targetScore))
+      ;; Carry both the compressed table and the current training weights into the merge.
+      (($prune $fsAlgo (mkTruthTableBScore $cpx $sz (mkAdaBoostScorer $table $ensemble)) $itable)
+       (mkAdaBoostScorer $table $ensemble))
       ;; Explicitly match when the scoring table is a compressed table (mkCTable)
       (($prune $fsAlgo (mkTruthTableBScore $cpx $sz (mkCTable $map $labels $totalWeight)) $itable)
        (mkCTable $map $labels $totalWeight))
@@ -241,6 +244,39 @@
 ;; A zero-deme configuration intentionally disables expansion.
 (= (expansionEnabled $nDeme) (> $nDeme 0))
 
+;; Choose the model for the run's target-score check. Classic uses the
+;; combined tree's flat score during boosting.
+(= (runChampion $context $metaPop)
+   (case $context
+     ((($prune $fsAlgo (mkTruthTableBScore $ratio $size (mkAdaBoostScorer $table $ensemble)) $itable)
+       (getAdaBoostModel (mkAdaBoostScorer $table $ensemble) $ratio))
+      ($other (if (== $metaPop ()) () (bestRawExemplar $metaPop))))))
+
+;; Return the combined model as a singleton result for a boosted run.
+(= (finishRun $context $metaPop $champion)
+   (case $context
+     ((($prune $fsAlgo (mkTruthTableBScore $ratio $size (mkAdaBoostScorer $table $ensemble)) $itable)
+       ($champion))
+      ($other (finishMetapop $metaPop $champion)))))
+
+;; Return (next run context, updated archive, model for the target-score check).
+;; A boosted merge saves the new ensemble and training weights in the next context.
+(= (mergeExpansion $demes $context $metaPop $champion)
+   (let $scorer (mergeContextFor $context)
+     (case $scorer
+       (((mkAdaBoostScorer $table $ensemble)
+         (let* (
+                (($prune $fsAlgo (mkTruthTableBScore $ratio $size $oldScorer) $itable) $context)
+                ($merged (mergeBoostedDemes $demes $scorer $metaPop metapopContainsTree))
+               )
+           (if-error $merged $merged
+             (let* ((($updatedScorer $archive) $merged)
+                    ($updatedContext ($prune $fsAlgo (mkTruthTableBScore $ratio $size $updatedScorer) $itable)))
+               ($updatedContext $archive (getAdaBoostModel $updatedScorer $ratio))))))
+        ($other
+         (let $generationBest (bestRawExemplarFromDemes $demes $scorer)
+           ($context (mergeDemes $demes $scorer $metaPop) (betterRawExemplar $champion $generationBest))))))))
+
 ;; One shared loop handles visits, budgets, expansion, merging, raw-target
 ;; termination, and finalization for every problem family. The entry resets
 ;; the run caches, then starts the counted loop with no visits and the
@@ -255,15 +291,15 @@
                       () $initialEvaluations)))
 
 (= (runMosesCounted $maxGen $maxScore $metaPop $nExpansion $nDeme $context $optimize $visits $cumulativeEvaluations)
-   (let $rawChampion (if (== $metaPop ()) () (bestRawExemplar $metaPop))
+   (let $rawChampion (runChampion $context $metaPop)
      (if (or (<= $maxGen 0)
            (or (rawTargetReached $rawChampion $maxScore)
              (or (not (expansionEnabled $nDeme))
                (evaluationBudgetReached $cumulativeEvaluations))))
-         (finishMetapop $metaPop $rawChampion)
+          (finishRun $context $metaPop $rawChampion)
          (let $eligible (eligibleExemplars $metaPop $visits (param revisit))
            (if (== $eligible ())
-               (finishMetapop $metaPop $rawChampion)
+                (finishRun $context $metaPop $rawChampion)
                (runMosesCountedWithBestSelected $maxGen $maxScore $metaPop $nExpansion $nDeme $context $optimize $visits $cumulativeEvaluations $rawChampion $eligible))))))
 
 (= (runMosesCountedWithBestSelected $maxGen $maxScore $metaPop $nExpansion $nDeme
@@ -298,27 +334,29 @@
             ;; expansion, but no evaluation. Without this, `revisit < 0` could
             ;; select an unexpandable tree forever without spending budget.
             (runMosesCounted (- $maxGen 1) $maxScore $metaPop (+ $nExpansion 1) $nDeme $context $optimize $updatedVisits $cumulativeEvaluations))
-          (let* (
-                ($updatedEvaluations (+ $cumulativeEvaluations $actualEvaluations))
-                ($mergeContext (mergeContextFor $context))
-                ($generationRawBest (bestRawExemplarFromDemes $optimizedDemes $mergeContext))
-                ($updatedRawBest (betterRawExemplar $rawChampion $generationRawBest))
-                ($updatedMetaPop (mergeDemes $optimizedDemes $mergeContext $metaPop))
-                ($bestRaw (getScore (getExemplarCscore $updatedRawBest)))
-                ($bestPenalized
-                  (if (== $updatedMetaPop ())
-                      ()
-                      (getExemplarPenScore (OS.getByIdx 0 $updatedMetaPop))))
-                ($_diagnostics
-                  (if (param diagnostics)
-                      (printGenerationDiagnostics $maxGen $nExpansion $exemplar $selectedVisitCount $optimizedDemes $updatedMetaPop ($bestRaw $bestPenalized) $actualEvaluations $updatedEvaluations)
-                      ()))
-                ($_clear (clearSpace &treeSpace))
-                ($_cut (cut))
-                )
-            (if (or (>= $bestRaw $maxScore) (evaluationBudgetReached $updatedEvaluations))
-                (finishMetapop $updatedMetaPop $updatedRawBest)
-                (runMosesCounted (- $maxGen 1) $maxScore $updatedMetaPop (+ $nExpansion 1) $nDeme $context $optimize $updatedVisits $updatedEvaluations))))))
+           (let $merged (mergeExpansion $optimizedDemes $context $metaPop $rawChampion)
+             (if-error $merged $merged
+               (let* (
+                      ($updatedEvaluations (+ $cumulativeEvaluations $actualEvaluations))
+                      ;; The next expansion scores candidates with the weights from this merge.
+                      (($updatedContext $updatedMetaPop $updatedRawBest) $merged)
+                      ($bestRaw (getScore (getExemplarCscore $updatedRawBest)))
+                      ($bestPenalized
+                        (if (== $updatedMetaPop ())
+                            ()
+                            (getExemplarPenScore (OS.getByIdx 0 $updatedMetaPop))))
+                      ($_diagnostics
+                        (if (param diagnostics)
+                            (printGenerationDiagnostics $maxGen $nExpansion $exemplar $selectedVisitCount
+                              $optimizedDemes $updatedMetaPop ($bestRaw $bestPenalized) $actualEvaluations $updatedEvaluations)
+                            ()))
+                      ($_clear (clearSpace &treeSpace))
+                      ($_cut (cut))
+                     )
+                 (if (or (>= $bestRaw $maxScore) (evaluationBudgetReached $updatedEvaluations))
+                     (finishRun $updatedContext $updatedMetaPop $updatedRawBest)
+                     (runMosesCounted (- $maxGen 1) $maxScore $updatedMetaPop (+ $nExpansion 1)
+                       $nDeme $updatedContext $optimize $updatedVisits $updatedEvaluations))))))))
 
 ;; Final-result conversion helper.
 ;; The (tree score) pair is quote-built: preOrder of a childless exemplar
