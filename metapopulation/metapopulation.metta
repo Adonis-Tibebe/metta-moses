@@ -107,6 +107,13 @@
 ;; (: getExemplarBScore (-> (Exemplar $a) BehavioralScore))
 (= (getExemplarBScore (mkExemplar $tree $demeId $cscore $bscore)) $bscore)
 
+;; Classic: moses/metapopulation/merging.cc, metapopulation::rescore.
+;; Update saved scores in archive order. Diversity can rebuild the order afterward.
+(= (rescoreMetapop $metaPop $weights)
+   (map-atom $metaPop (mkExemplar $tree $demeId $cscore $bscore)
+     (let $score (setRawScore $cscore (sumBScore $bscore $weights))
+       (mkExemplar $tree $demeId $score $bscore))))
+
 ;; Extract PenScore from Exemplar
 ;; Params:
 ;;   (Exemplar $a): exemplar 

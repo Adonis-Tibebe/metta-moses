@@ -23,6 +23,7 @@
 !(assertEqual (param hcCrossoverPopSize)    120)
 !(assertEqual (param hcFractionOfNN)        2.0)
 !(assertEqual (param defaultCacheSize)      60)
+!(assertEqual ((param boost) (param boostPromote)) (False 1))
 !(assertEqual (param diversityPressure)     0.0)
 !(assertEqual (param diversityAutoscale)    False)
 !(assertEqual (param diversityDst)          p_norm)

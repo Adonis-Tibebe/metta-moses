@@ -11,6 +11,34 @@
 ;; (: sumBScore (-> BehavioralScore Number))
 (= (sumBScore (mkBScore $bs)) (List.sum $bs))
 
+;; Inputs: A behavioral vector and one weight per scored pattern.
+;; Weight the first entries in pattern order. Add trailing penalties at face value.
+;; Classic: moses/scoring/scoring_base.cc, bscore_base::sum_bscore.
+(= (sumBScore (mkBScore $scores) $weights)
+   (if (<= (size-atom $weights) (size-atom $scores))
+       (sumWeightedBScore $scores $weights 0.0)
+       (Error (mkBScore $scores) "Behavioral score too small!")))
+
+(= (sumWeightedBScore $scores () $total) (List.foldl + $total $scores))
+(= (sumWeightedBScore (cons $score $scores) (cons $weight $weights) $total)
+   (sumWeightedBScore $scores $weights (+ $total (* $score $weight))))
+
+;; Classic: moses/scoring/bscores.cc, logical_bscore::get_error.
+;; A correct prediction contributes 0 and a miss contributes -w[i], so negating
+;; the weighted score gives the total weight of misses.
+;; Classic divides by the original pattern count. With all weights initially 1,
+;; this is the fraction of patterns missed. After reweighting without normalization,
+;; read it as missed weight per original pattern. The fraction of current weight
+;; missed would instead divide by sum(w). After a 1/4-error round, missing only
+;; the upweighted pattern gives sqrt(3)/4 = 0.433013 here and a current weight share of 0.5.
+(= (getError (mkBScore $scores) $weights)
+   (let $total (sumBScore (mkBScore $scores) $weights)
+     (if-error $total $total (/ (- 0 $total) (size-atom $weights)))))
+
+;; AdaBoost consumes the ordinary compressed score on unique unit-weight rows.
+(= (scoreTree (mkAdaBoostScorer $table $ensemble) $tree $cacheSpace)
+   (scoreTree $table $tree $cacheSpace))
+
 ;; Input table with rows, columns and labels of the columns.
 ;; An Input Table is just a list of lists, stored COLUMN-major: the payload is
 ;; the list of columns and its i-th element is the column labelled by the i-th

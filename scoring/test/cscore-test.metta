@@ -172,3 +172,6 @@
         ($tree (mkTree (mkNode A) ()))
        )
    (assertEqual (getCscore $ct $tree 2.0 &bscoreCache) (mkCscore -3.5 1 0.5 0.0 -4.0)))
+;; Replacing the raw score keeps the penalties and recalculates their sum.
+!(assertEqual (setRawScore (mkCscore -1 2 0.25 0.5 -1.75) -3)
+   (mkCscore -3 2 0.25 0.5 -3.75))

@@ -278,3 +278,11 @@
         ($bc (mkBCScore (createTruthTableBScore 0.1 $ct)))
        )
    (assertEqual (minImprove $bc) 0.25))
+;; Classic sums weighted row scores and flat trailing penalties.
+!(assertEqual (sumBScore (mkBScore (0 -1 0 -0.5)) (1.0 2.0 4.0)) -2.5)
+!(assertEqual (sumBScore (mkBScore (0 -1 -0.5)) ()) -1.5)
+!(assertEqual
+   (case (sumBScore (mkBScore (-1)) (1.0 1.0))
+     (((Error $source $message) $message) ($other UnexpectedResult)))
+   "Behavioral score too small!")
+!(assertEqual (getError (mkBScore (0 -1 0 -1)) (1.0 1.0 1.0 1.0)) 0.5)

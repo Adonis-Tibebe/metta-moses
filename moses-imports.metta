@@ -142,6 +142,7 @@
 !(import! &self metapopulation/exemplar-selection)
 !(import! &self metapopulation/diversity)
 !(import! &self metapopulation/metapopulation)
+!(import! &self metapopulation/ensemble)
 
 !(import! &self representation/instance)
 

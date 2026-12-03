@@ -14,11 +14,18 @@
 (= (OR  $args) (any $args))
 (= (NOT ($x))  (not $x))
 
+;; Combo vote operators used by the tree emitted by AdaBoost.
+(= (greaterThanZero ($value)) (> $value 0))
+(= (plus $args) (List.sum $args))
+(= (times ($left $right)) (* $left $right))
+(= (impulse ($value)) (if $value 1.0 0.0))
+
 ;; preOrderExp: Tree -> wrapped shape. Every operator node becomes
-;; (Op (children)); leaves stay label symbols; nullary AND/OR -> (Op ()), its
-;; identity. Emissions are quote-protected so the clauses cannot fire here.
+;; (Op (children)). Leaves stay label symbols. Nullary AND, OR and plus use
+;; (Op ()) to preserve their identity, including the sum for an empty ensemble.
+;; Emissions are quote-protected so the clauses cannot fire here.
 (= (preOrderExp (mkTree (mkNode $r) ()))
-   (if (once (is-member $r (quote (AND OR))))
+   (if (once (is-member $r (quote (AND OR plus))))
        (quote ($r ()))
        ;; A TRUE/FALSE leaf is not a column label: emit the Bool, which evalSubtree
        ;; short-circuits to a constant column (evalSubtree in scoring/fitness) with no &subtreeCache

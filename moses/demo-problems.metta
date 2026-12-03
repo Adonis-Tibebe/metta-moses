@@ -243,6 +243,8 @@
                         ($rawTable
                          (cTable $cols $labs ())))))
                ($truthTableBScore (createTruthTableBScore $cpxPen $scoringTable))
+               ;; Boosting adds training state around the same compressed table.
+               ($scorer (if (param boost) (createAdaBoostScorer $scoringTable) $scoringTable))
                (($ctor $worstB)   (worstPossibleScore $truthTableBScore))
                ($worstScore       (List.sum $worstB))
                ;; Dynamic minimum score improvement threshold
@@ -262,9 +264,11 @@
                                (mkCscore $worstScore 0 $cpxPen 0 $worstScore)
                                ($ctor $worstB))))
               )
-          ((False (param fsAlgo) $truthTableBScore $itable)
-           $metaPop
-           $bestPossibleScore))))))
+          (if-error $scorer $scorer
+            (let (mkTruthTableBScore $ratio $size $table) $truthTableBScore
+              ((False (param fsAlgo) (mkTruthTableBScore $ratio $size $scorer) $itable)
+               $metaPop
+               $bestPossibleScore))))))))
 
 ;; actionContext: the (context metaPop bestPossibleScore) triple for an
 ;; action run. The experiment's fitness arrives through the global params
